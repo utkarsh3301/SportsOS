@@ -1,0 +1,9 @@
+.git
+.cursor
+node_modules
+dist
+server/node_modules
+server/dist
+**/.env
+**/.env.*
+!**/.env.example

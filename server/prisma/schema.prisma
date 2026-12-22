@@ -1,0 +1,300 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Academy {
+  id        String   @id @default(cuid())
+  name      String   @default("TwinOxis Sports Academy")
+  phone     String?
+  address   String?
+  program   String?  @default("High Performance Cricket")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Coach {
+  id            String   @id @default(cuid())
+  name          String
+  phone         String?
+  email         String?
+  specialty     String?
+  initials      String?
+  salaryMonthly Int      @default(0)
+  status        String   @default("active") /// active | inactive
+  isHeadCoach   Boolean  @default(false) /// Head coach: fee structures and academy closures
+  joinDate      DateTime?
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  batches       Batch[]
+  closures      AcademyClosure[]
+}
+
+model Batch {
+  id           String    @id @default(cuid())
+  name         String
+  ageGroup     String?
+  schedule     String?
+  time         String?
+  venue        String?
+  capacity     Int       @default(20)
+  monthlyFee   Int       @default(15000)
+  coachId      String?
+  coach        Coach?    @relation(fields: [coachId], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  students     Student[]
+  attendance   AttendanceRecord[]
+}
+
+model Student {
+  id            String   @id @default(cuid())
+  name          String
+  dob           DateTime?
+  age           Int?
+  parentName    String?
+  parentPhone   String?
+  parentEmail   String?  /// used for Forgot PIN email delivery
+  role          String?
+  feeStatus     String   @default("paid") // paid | overdue1 | overdue8
+  feeAmount     Int      @default(15000)
+  /// Per-student fee rate card (monthly ₹ for each plan length)
+  feeRate1      Int      @default(15000) /// 1-month plan monthly amount
+  feeRate3      Int      @default(14000) /// 3-month plan monthly amount
+  feeRate6      Int      @default(13000) /// 6-month plan monthly amount
+  feeRate12     Int      @default(12000) /// 12-month plan monthly amount
+  daysOverdue   Int      @default(0)
+  attendancePct Int      @default(90)
+  batting       Float    @default(3)
+  bowling       Float    @default(3)
+  fielding      Float    @default(3)
+  fitness       Float    @default(3)
+  temperament   Float    @default(3)
+  joinDate      DateTime?
+  medicalNotes  String?
+  bowlingSpeeds Json?
+  batchId       String?
+  batch         Batch?   @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  payments      FeePayment[]
+  attendance    AttendanceRecord[]
+  notes         CoachNote[]
+  feeEnrollments FeeEnrollment[]
+  feeInstallments FeeInstallment[]
+}
+
+model FeePayment {
+  id          String   @id @default(cuid())
+  studentId   String
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  amount      Int
+  method      String   @default("cash") // cash | upi | cheque | online
+  month       String?
+  paidAt      DateTime @default(now())
+  note        String?
+  installmentId String? @unique
+  installment FeeInstallment? @relation(fields: [installmentId], references: [id], onDelete: SetNull)
+  /// Set when a head coach or admin voids this receipt. Null means the receipt still counts.
+  reversedAt          DateTime?
+  reversalReason      String?
+  reversedByUserId    String?
+  reversedByName      String?
+  reversedByRole      String?
+  /// Installment this receipt belonged to. Kept after installmentId is cleared so a later receipt can use that installment.
+  voidedInstallmentId String?
+  createdAt   DateTime @default(now())
+}
+
+/// Fee package templates — monthly or multi-month packages
+model FeePackage {
+  id            String   @id @default(cuid())
+  name          String
+  description   String?
+  months        Int      @default(1) /// 1 = monthly, 3 = quarter, 6, 12
+  monthlyAmount Int
+  totalAmount   Int
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  enrollments   FeeEnrollment[]
+
+  @@index([active])
+}
+
+/// Student enrolled on a package for a date range
+model FeeEnrollment {
+  id            String   @id @default(cuid())
+  studentId     String
+  student       Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  packageId     String?
+  package       FeePackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  packageName   String
+  months        Int
+  monthlyAmount Int
+  totalAmount   Int
+  startMonth    String   /// e.g. "Aug 2026"
+  endMonth      String
+  status        String   @default("active") /// active | completed | cancelled
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  installments  FeeInstallment[]
+
+  @@index([studentId])
+  @@index([status])
+}
+
+/// One month's due inside a package — update status monthly from Fee Management
+model FeeInstallment {
+  id           String   @id @default(cuid())
+  enrollmentId String
+  enrollment   FeeEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  studentId    String
+  student      Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  monthLabel   String   /// e.g. "Aug 2026"
+  dueDate      DateTime @db.Date
+  amount       Int
+  status       String   @default("pending") /// pending | paid | overdue
+  daysOverdue  Int      @default(0)
+  paidAt       DateTime?
+  payment      FeePayment?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([studentId])
+  @@index([status])
+  @@index([monthLabel])
+  @@unique([enrollmentId, monthLabel])
+}
+
+model AttendanceRecord {
+  id          String   @id @default(cuid())
+  studentId   String
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  batchId     String?
+  batch       Batch?   @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  date        DateTime @db.Date
+  status      String   // present | absent | late | leave | no_session
+  note        String?  /// leave reason / parent mention
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  @@unique([studentId, date])
+}
+
+/// Academy / batch no-session days — holidays, closures, rain offs (visible on all calendars)
+model AcademyClosure {
+  id          String   @id @default(cuid())
+  date        DateTime @db.Date
+  title       String   /// e.g. "Independence Day", "Academy closed"
+  reason      String?  /// detail shown to parents
+  type        String   @default("holiday") /// holiday | closure | rain | other
+  scope       String   @default("academy") /// academy | batch
+  batchId     String   @default("") /// empty = academy-wide
+  createdById String?
+  createdBy   Coach?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([date, scope, batchId])
+  @@index([date])
+}
+
+model CoachNote {
+  id          String   @id @default(cuid())
+  studentId   String
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  note        String
+  author      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Enquiry {
+  id            String   @id @default(cuid())
+  parentName    String
+  phone         String
+  childName     String?
+  childAge      Int?
+  preferredBatch String?
+  status        String   @default("new") // new | trial | enrolled | lost
+  notes         String?
+  trialDate     DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+/// Portal login accounts — phone + PIN (same phone can be parent AND coach)
+model User {
+  id          String   @id @default(cuid())
+  phone       String   /// normalized digits (last 10)
+  pinHash     String
+  role        String   /// parent | coach | admin
+  name        String
+  email       String?  /// Forgot PIN delivery via Resend
+  coachId     String?  /// links coach role to Coach row
+  parentPhone String?  /// original parent phone string for student lookup
+  /// Parents must pick their own PIN on first login. Set again after OTP PIN recovery.
+  mustChangePin Boolean  @default(false)
+  pinChangedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([phone, role])
+  @@index([role])
+  @@index([coachId])
+  @@index([phone])
+  @@index([email])
+}
+
+/// Short-lived phone OTP challenges for portal login
+model OtpChallenge {
+  id        String   @id @default(cuid())
+  phone     String
+  portal    String   /// parent | coach | admin
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([phone, portal])
+  @@index([expiresAt])
+}
+
+/// Who applied a parent-login import, and when. Rows store counts and student ids, never PINs.
+model ParentImportLog {
+  id           String   @id @default(cuid())
+  createdAt    DateTime @default(now())
+  actorUserId  String?
+  actorName    String
+  actorRole    String
+  appliedCount Int      @default(0)
+  createdCount Int      @default(0)
+  updatedCount Int      @default(0)
+  summary      Json?
+
+  @@index([createdAt])
+}
+
+/// Tournaments — matches + stats stored as JSON for flexibility
+model Tournament {
+  id          String   @id @default(cuid())
+  name        String
+  startDate   DateTime @db.Date
+  endDate     DateTime @db.Date
+  format      String   @default("T20")
+  venue       String?
+  status      String   @default("upcoming") /// upcoming | ongoing | completed
+  opponents   Json     /// string[]
+  studentIds  Json     /// string[]
+  matches     Json     /// Match[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status])
+}
